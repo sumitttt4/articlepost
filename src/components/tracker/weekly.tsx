@@ -60,3 +60,15 @@ function WeekColumn({ week, items, update, mk }: { week: number; items: { id: st
     </div>
   )
 }
+
+/** Just the current week's weekly habits, for the Today screen. */
+export function ThisWeek({ s, date, update }: { s: TrackerState; date: Date; update: Update }) {
+  const k = mkey(date.getFullYear(), date.getMonth()), week = Math.ceil(date.getDate() / 7)
+  const items = s.weekly?.[k]?.[String(week)] ?? []
+  return (
+    <section aria-label="This week's weekly habits" className="flex flex-col gap-2">
+      <h2 className="text-muted-foreground px-1 text-sm font-medium">Weekly habits for week {week}</h2>
+      <WeekColumn week={week} items={items} update={update} mk={k} />
+    </section>
+  )
+}

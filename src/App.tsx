@@ -1,10 +1,9 @@
 import * as React from "react"
-import { ChevronLeft, ChevronRight, Plus, RefreshCw, Sheet } from "lucide-react"
+import { CalendarCheck, ChartColumn, ChevronLeft, ChevronRight, Ellipsis, Grid3x3, MessageCircle, Plus, RefreshCw, Sheet } from "lucide-react"
 import { toast } from "sonner"
 import { Toaster } from "@/components/ui/sonner"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -17,148 +16,167 @@ import scriptCode from "../apps-script/Code.gs?raw"
 import { makeCoach } from "@/lib/coach"
 import { Bar, Ring, weekInk, weekSoft, weekVar } from "@/components/tracker/bits"
 import { CategoryChart, DailyChart } from "@/components/tracker/charts"
-import { DayList, MonthGrid, useNarrow } from "@/components/tracker/grid"
-import { WeeklyHabits } from "@/components/tracker/weekly"
+import { DayList, MonthGrid } from "@/components/tracker/grid"
+import { ThisWeek, WeeklyHabits } from "@/components/tracker/weekly"
 
 type ClaudeWindow = Window & { claude?: { use(name: string): Promise<unknown> } }
 const claudeUse = (name: string) => { const w = window as ClaudeWindow; return w.claude?.use ? w.claude.use(name).catch(() => null) : Promise.resolve(null) }
 
-const SAVE_TEXT = { example: "Example data, not saved yet", local: "Saved in this browser", account: "Saved to your account", saving: "Saving…", connecting: "Connecting…", error: "Saved in this browser. Account sync will retry" } as const
+const SAVE_TEXT = { example: "Example data, not saved yet", local: "Saved on this device", account: "Saved to your account", saving: "Saving…", connecting: "Connecting…", error: "Saved on this device. Account sync will retry" } as const
+
+const VIEWS = [
+  { id: "today", label: "Today", icon: CalendarCheck },
+  { id: "month", label: "Month", icon: Grid3x3 },
+  { id: "progress", label: "Progress", icon: ChartColumn },
+  { id: "coach", label: "Coach", icon: MessageCircle },
+  { id: "more", label: "More", icon: Ellipsis },
+] as const
+type View = (typeof VIEWS)[number]["id"]
+const viewFromHash = (): View => { const h = window.location.hash.slice(1); return (VIEWS.some((v) => v.id === h) ? h : "today") as View }
 
 export default function App() {
   const { state: s, save, update, replace } = useTracker()
-  const narrow = useNarrow()
   const now = today()
+  const [view, setViewState] = React.useState<View>(viewFromHash)
   const [ym, setYm] = React.useState({ y: now.getFullYear(), m: now.getMonth() })
   const [sel, setSel] = React.useState(now)
-  const [tab, setTab] = React.useState<string>(() => (window.innerWidth < 900 ? "day" : "month"))
   const [editing, setEditing] = React.useState<Habit | "new" | null>(null)
   const st = monthStats(s, ym.y, ym.m)
   const isCur = ym.y === now.getFullYear() && ym.m === now.getMonth()
   const ref = React.useRef(s); ref.current = s
+
+  React.useEffect(() => { const f = () => setViewState(viewFromHash()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f) }, [])
+  const setView = (v: View) => { setViewState(v); try { history.replaceState(null, "", v === "today" ? window.location.pathname + window.location.search : "#" + v) } catch { /* sandboxed */ } window.scrollTo({ top: 0 }) }
 
   const toggle = (y: number, m: number, d: number, hid: string) => update((dr) => {
     const k = mkey(y, m); dr.checks[k] ??= {}
     const a = dr.checks[k][hid] ?? [], i = a.indexOf(d)
     dr.checks[k][hid] = i >= 0 ? a.filter((x) => x !== d) : [...a, d].sort((p, q) => p - q)
   })
-  const shiftMonth = (n: number) => { const d = new Date(ym.y, ym.m + n, 1); setYm({ y: d.getFullYear(), m: d.getMonth() }); setSel(d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? now : d) }
+  const goMonth = (y: number, m: number) => { setYm({ y, m }); setSel(y === now.getFullYear() && m === now.getMonth() ? now : new Date(y, m, 1)) }
+  const shiftMonth = (n: number) => { const d = new Date(ym.y, ym.m + n, 1); goMonth(d.getFullYear(), d.getMonth()) }
   const shiftDay = (n: number) => { const d = new Date(sel); d.setDate(d.getDate() + n); setSel(d); setYm({ y: d.getFullYear(), m: d.getMonth() }) }
 
   const coach = React.useMemo(() => makeCoach(() => ref.current, update, () => claudeUse("sample") as never), [update])
   const top = [...st.perHabit].sort((a, b) => b.pct - a.pct || b.done - a.done).slice(0, 10)
-  const selCount = s.habits.filter((h) => (s.checks[mkey(sel.getFullYear(), sel.getMonth())]?.[h.id] ?? []).includes(sel.getDate())).length
+  const selDone = s.habits.filter((h) => (s.checks[mkey(sel.getFullYear(), sel.getMonth())]?.[h.id] ?? []).includes(sel.getDate())).length
+  const n = s.habits.length
+
+  const monthNav = (
+    <div className="flex items-center gap-1">
+      <Button variant="outline" size="icon-sm" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft /></Button>
+      <span className="min-w-32 text-center text-sm font-semibold">{MONTHS[ym.m]} {ym.y}</span>
+      <Button variant="outline" size="icon-sm" aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight /></Button>
+      {!isCur && <Button variant="ghost" size="sm" onClick={() => goMonth(now.getFullYear(), now.getMonth())}>This month</Button>}
+    </div>
+  )
+  const addButton = <Button onClick={() => setEditing("new")}><Plus />Add habit</Button>
+  const emptyState = (
+    <Empty>
+      <EmptyHeader><EmptyTitle>No habits yet</EmptyTitle><EmptyDescription>Add a habit you want to build, then tick it off on the days you do it.</EmptyDescription></EmptyHeader>
+      <EmptyContent className="flex-row flex-wrap justify-center gap-2">
+        <Button onClick={() => setEditing("new")}>Add your first habit</Button>
+        <Button variant="outline" onClick={() => update((d) => { d.habits = suggestedHabits() })}>Use suggested habits</Button>
+      </EmptyContent>
+    </Empty>
+  )
 
   return (
-    <div className="min-h-dvh pb-16">
-      <Toaster position="bottom-center" />
-      <header className="border-border bg-background/80 sticky top-0 z-30 border-b backdrop-blur-md" style={{ paddingTop: "env(safe-area-inset-top)" }}>
+    <div className="min-h-dvh pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-16">
+      <Toaster position="top-center" />
+      <header className="border-border bg-background/85 sticky top-0 z-30 border-b backdrop-blur-md" style={{ paddingTop: "env(safe-area-inset-top)" }}>
         <div className="mx-auto flex h-14 max-w-[1240px] items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-2.5 font-semibold tracking-tight">
             <span className="bg-primary text-primary-foreground grid size-7 place-items-center rounded-lg"><svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3L13 4.5" /></svg></span>
             Habit Tracker
           </div>
-          <div className="text-muted-foreground flex items-center gap-2 text-xs" role="status">
+          <nav aria-label="Sections" className="hidden items-center gap-1 md:flex">
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" onClick={() => setView(v.id)} aria-current={view === v.id ? "page" : undefined}
+                className={"flex h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors " + (view === v.id ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                <v.icon className="size-4" />{v.label}
+              </button>
+            ))}
+          </nav>
+          <div className="text-muted-foreground flex items-center gap-2 text-xs" role="status" title={SAVE_TEXT[save]}>
             <span className={"size-2 rounded-full " + (save === "account" || save === "local" ? "bg-(--success)" : "bg-muted-foreground/50")} />
-            <span className="hidden sm:inline">{SAVE_TEXT[save]}</span>
+            <span className="hidden lg:inline">{SAVE_TEXT[save]}</span>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1240px] flex-col gap-4 px-4 pt-5">
-        {s.example && (
-          <div className="bg-(--wk5-soft) flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm">
-            <p className="max-w-[62ch]"><b>These are example habits and ticks.</b> Tick anything to start your own tracker and the examples clear. Or sync your Google Sheet below.</p>
-            <div className="flex gap-2">
-              <Button onClick={() => update(() => {})}>Keep habits, clear ticks</Button>
-              <Button variant="outline" onClick={() => { update((d) => { d.habits = [] }); setEditing("new") }}>Start empty</Button>
+      <main className="mx-auto max-w-[1240px] px-4 pt-4 md:pt-6">
+        {/* ---------- Today ---------- */}
+        <section hidden={view !== "today"} aria-label="Today" className="mx-auto flex max-w-2xl flex-col gap-4">
+          {s.example && (
+            <div className="bg-(--wk5-soft) flex flex-col gap-2 rounded-xl px-4 py-3 text-sm">
+              <p><b>These are examples.</b> Tick a habit to start your own tracker.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => update(() => {})}>Keep habits, clear ticks</Button>
+                <Button size="sm" variant="outline" onClick={() => { update((d) => { d.habits = [] }); setEditing("new") }}>Start empty</Button>
+              </div>
             </div>
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <Button variant="outline" size="icon" aria-label="Previous day" onClick={() => shiftDay(-1)}><ChevronLeft /></Button>
+            <div className="text-center">
+              <div className="text-xl font-semibold tracking-tight">{+sel === +now ? "Today" : DOW[sel.getDay()]}</div>
+              <div className="text-muted-foreground text-sm">{sel.getDate()} {MONTHS[sel.getMonth()]}{+sel !== +now && <button type="button" className="text-primary ml-2 cursor-pointer font-medium" onClick={() => { setSel(now); goMonth(now.getFullYear(), now.getMonth()) }}>Back to today</button>}</div>
+            </div>
+            <Button variant="outline" size="icon" aria-label="Next day" onClick={() => shiftDay(1)}><ChevronRight /></Button>
           </div>
-        )}
+          {n > 0 && (
+            <div className="flex items-center gap-3">
+              <Bar value={n ? selDone / n : 0} color={weekVar(Math.ceil(sel.getDate() / 7))} className="h-2" />
+              <span className="text-muted-foreground shrink-0 text-sm tabular-nums">{selDone} of {n} done</span>
+            </div>
+          )}
+          <Card className="py-1">
+            <CardContent>{n ? <DayList s={s} date={sel} onToggle={toggle} onEdit={setEditing} /> : emptyState}</CardContent>
+          </Card>
+          {n > 0 && <Button variant="outline" className="h-11" onClick={() => setEditing("new")}><Plus />Add habit</Button>}
+          <ThisWeek s={s} date={sel} update={update} />
+        </section>
 
-        {/* Row 1, as in the sheet: month, summary ring, one ring per week */}
-        <section className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[1.15fr_1.6fr_repeat(5,1fr)]" aria-label="Month summary">
-          <Card className="col-span-2 md:col-span-2 xl:col-span-1">
-            <CardContent className="flex h-full flex-col justify-center gap-3">
+        {/* ---------- Month ---------- */}
+        <section hidden={view !== "month"} aria-label="Month" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">{monthNav}{addButton}</div>
+          <Card>
+            <CardContent>
+              {n ? <MonthGrid s={s} y={ym.y} m={ym.m} onToggle={toggle} onEdit={setEditing} active={view === "month"} /> : emptyState}
+              {n > 0 && <p className="text-muted-foreground mt-2 text-xs md:hidden">Swipe the grid sideways to see every day. Tap a habit's name to edit it.</p>}
+            </CardContent>
+          </Card>
+          <WeeklyHabits s={s} y={ym.y} m={ym.m} update={update} />
+        </section>
+
+        {/* ---------- Progress ---------- */}
+        <section hidden={view !== "progress"} aria-label="Progress" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">{monthNav}</div>
+          <Card>
+            <CardContent className="flex items-center gap-5">
+              <Ring value={st.pct} color="var(--primary)" size={92} stroke={10} label={`Month progress ${Math.round(st.pct * 100)}%`} />
               <div>
-                <div className="text-3xl font-semibold tracking-tight">{MONTHS[ym.m]}</div>
-                <div className="text-muted-foreground text-sm">{ym.y} habit tracker</div>
-              </div>
-              <div className="flex items-center gap-1">
-                <Button variant="outline" size="icon-sm" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ChevronLeft /></Button>
-                <Button variant="outline" size="icon-sm" aria-label="Next month" onClick={() => shiftMonth(1)}><ChevronRight /></Button>
-                {!isCur && <Button variant="ghost" size="sm" onClick={() => { setYm({ y: now.getFullYear(), m: now.getMonth() }); setSel(now) }}>This month</Button>}
+                <div className="text-muted-foreground text-sm">{MONTHS[ym.m]} so far</div>
+                <div className="mt-1 text-2xl font-semibold tabular-nums">{st.done} <span className="text-muted-foreground text-base font-normal">of {st.goal} goal days</span></div>
               </div>
             </CardContent>
           </Card>
-          <Card className="col-span-2 md:col-span-2 xl:col-span-1">
-            <CardContent className="flex h-full items-center gap-4">
-              <Ring value={st.pct} color="var(--primary)" size={80} label={`Month progress ${Math.round(st.pct * 100)}%`} />
-              <div className="flex flex-col gap-2">
-                <div className="text-muted-foreground text-xs font-medium">Summary</div>
-                <div><span className="text-2xl font-semibold tabular-nums">{st.done}</span><span className="text-muted-foreground ml-1.5 text-xs">completed</span></div>
-                <div><span className="text-2xl font-semibold tabular-nums">{st.goal}</span><span className="text-muted-foreground ml-1.5 text-xs">goal</span></div>
-              </div>
-            </CardContent>
-          </Card>
-          {st.weeks.map((w) => (
-            <Card key={w.week} size="sm" className={"items-center text-center" + (w.week === 5 ? " col-span-2 md:col-span-1" : "")}>
-              <div className="mx-3 rounded-md py-1 text-xs font-semibold" style={{ background: weekSoft(w.week), color: weekInk(w.week), width: "calc(100% - 1.5rem)" }}>Week {w.week}</div>
-              <CardContent className="flex flex-col items-center gap-1">
-                <Ring value={w.pct} color={weekVar(w.week)} size={72} stroke={8} label={`Week ${w.week}: ${Math.round(w.pct * 100)}%`} />
-                <span className="text-muted-foreground text-[11px]">Days {w.start} to {w.end}</span>
-              </CardContent>
-            </Card>
-          ))}
-        </section>
-
-        {/* Row 2: the two charts */}
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-[1.6fr_1fr]">
-          <DailyChart daily={st.daily} todayDay={isCur ? now.getDate() : null} />
-          <CategoryChart cats={st.cats} />
-        </section>
-
-        {/* Daily habits */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Daily habits</CardTitle>
-            <CardDescription>Tick a habit on the days you do it. Select a habit's name to edit it.</CardDescription>
-            <CardAction><Button onClick={() => setEditing("new")}><Plus />Add habit</Button></CardAction>
-          </CardHeader>
-          <CardContent>
-            {s.habits.length === 0 ? (
-              <Empty>
-                <EmptyHeader><EmptyTitle>No habits yet</EmptyTitle><EmptyDescription>Add the habits you want to build, give each a monthly goal, then tick them off on the days you do them.</EmptyDescription></EmptyHeader>
-                <EmptyContent className="flex-row justify-center gap-2">
-                  <Button onClick={() => setEditing("new")}>Add your first habit</Button>
-                  <Button variant="outline" onClick={() => update((d) => { d.habits = suggestedHabits() })}>Use suggested habits</Button>
-                </EmptyContent>
-              </Empty>
-            ) : (
-              <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <TabsList><TabsTrigger value="day">Day</TabsTrigger><TabsTrigger value="month">Month</TabsTrigger></TabsList>
-                  {tab === "day" && (
-                    <div className="flex items-center gap-1">
-                      <Button variant="outline" size="icon-sm" aria-label="Previous day" onClick={() => shiftDay(-1)}><ChevronLeft /></Button>
-                      <span className="min-w-36 text-center text-sm font-medium">{+sel === +now ? "Today" : DOW[sel.getDay()]}, {sel.getDate()} {MONTHS[sel.getMonth()].slice(0, 3)}</span>
-                      <Button variant="outline" size="icon-sm" aria-label="Next day" onClick={() => shiftDay(1)}><ChevronRight /></Button>
-                      <span className="text-muted-foreground ml-2 text-xs tabular-nums">{selCount} of {s.habits.length} done</span>
-                    </div>
-                  )}
-                </div>
-                <TabsContent value="day" className="mt-1"><DayList s={s} date={sel} onToggle={toggle} onEdit={setEditing} /></TabsContent>
-                <TabsContent value="month" className="mt-2"><MonthGrid s={s} y={ym.y} m={ym.m} onToggle={toggle} onEdit={setEditing} /></TabsContent>
-              </Tabs>
-            )}
-            {narrow && tab === "month" && s.habits.length > 0 && <p className="text-muted-foreground mt-2 text-xs">Swipe the grid sideways to see every day.</p>}
-          </CardContent>
-        </Card>
-
-        <WeeklyHabits s={s} y={ym.y} m={ym.m} update={update} />
-
-        {/* Top habits and the coach */}
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_1.25fr]">
+          <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1 md:mx-0 md:grid md:grid-cols-5 md:overflow-visible md:px-0">
+            {st.weeks.map((w) => (
+              <Card key={w.week} size="sm" className="w-32 shrink-0 snap-start items-center text-center md:w-auto">
+                <div className="mx-3 self-stretch rounded-md py-1 text-xs font-semibold" style={{ background: weekSoft(w.week), color: weekInk(w.week) }}>Week {w.week}</div>
+                <CardContent className="flex flex-col items-center gap-1">
+                  <Ring value={w.pct} color={weekVar(w.week)} size={68} stroke={8} label={`Week ${w.week}: ${Math.round(w.pct * 100)}%`} />
+                  <span className="text-muted-foreground text-[11px]">Days {w.start} to {w.end}</span>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.6fr_1fr]">
+            <DailyChart daily={st.daily} todayDay={isCur ? now.getDate() : null} />
+            <CategoryChart cats={st.cats} />
+          </div>
           <Card>
             <CardHeader><CardTitle>Top 10 habits</CardTitle><CardDescription>Ranked by progress toward this month's goal</CardDescription></CardHeader>
             <CardContent>
@@ -175,26 +193,38 @@ export default function App() {
               ) : <p className="text-muted-foreground text-sm">Add habits to see your ranking.</p>}
             </CardContent>
           </Card>
+        </section>
+
+        {/* ---------- Coach ---------- */}
+        <section hidden={view !== "coach"} aria-label="Coach" className="mx-auto max-w-3xl">
           <ChatWindow
-            className="h-[560px] max-w-none"
+            className="h-[calc(100dvh-10.5rem-env(safe-area-inset-bottom)-env(safe-area-inset-top))] max-w-none md:h-[calc(100dvh-8rem)]"
             title="Habit coach"
             greeting="Ask about your habits"
             respond={coach}
             contextLimit={50_000}
-            suggestions={[
-              { title: "What's left today?" },
-              { title: "How am I doing this month?" },
-              { title: "Which habit needs work?" },
-              { title: "Show my streaks" },
-            ]}
+            suggestions={[{ title: "What's left today?" }, { title: "How am I doing this month?" }, { title: "Which habit needs work?" }, { title: "Show my streaks" }]}
           />
         </section>
 
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <SheetSync s={s} update={update} onSynced={(y, m) => { setYm({ y, m }); setSel(y === now.getFullYear() && m === now.getMonth() ? now : new Date(y, m, 1)) }} />
+        {/* ---------- More ---------- */}
+        <section hidden={view !== "more"} aria-label="More" className="mx-auto flex max-w-3xl flex-col gap-4">
+          <SheetSync s={s} update={update} onSynced={goMonth} />
           <DataCard s={s} save={save} replace={replace} update={update} />
         </section>
       </main>
+
+      {/* Phone: tab bar at the bottom, within thumb reach */}
+      <nav aria-label="Sections" className="border-border bg-background/90 fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md md:hidden" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <div className="mx-auto grid max-w-md grid-cols-5">
+          {VIEWS.map((v) => (
+            <button key={v.id} type="button" onClick={() => setView(v.id)} aria-current={view === v.id ? "page" : undefined}
+              className={"flex h-16 cursor-pointer flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors touch-manipulation " + (view === v.id ? "text-primary" : "text-muted-foreground")}>
+              <v.icon className="size-5" strokeWidth={view === v.id ? 2.4 : 2} />{v.label}
+            </button>
+          ))}
+        </div>
+      </nav>
 
       <HabitDialog editing={editing} onClose={() => setEditing(null)} update={update} />
     </div>
@@ -273,12 +303,12 @@ function SheetSync({ s, update, onSynced }: { s: TrackerState; update: (fn: (d: 
   }, [snapJson, writeUrl, month, s.example, update])
 
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><Sheet className="size-4" />Google Sheets</CardTitle>
         <CardDescription>Load your Habit Tracker sheet here, and save your ticks back to it.</CardDescription>
       </CardHeader>
-      <CardContent className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <CardContent className="flex flex-col gap-6">
         <div className="flex flex-col gap-3">
           <div>
             <h3 className="text-sm font-semibold">1. Sync from the sheet</h3>
@@ -310,7 +340,7 @@ function SaveBack({ s, update, push }: { s: TrackerState; update: (fn: (d: Track
   const [url, setUrl] = React.useState(s.sheet?.writeUrl ?? "")
   const [checking, setChecking] = React.useState(false)
   const [err, setErr] = React.useState("")
-  const [open, setOpen] = React.useState(!s.sheet?.writeUrl)
+  const [open, setOpen] = React.useState(false)
   React.useEffect(() => { if (s.sheet?.writeUrl) setUrl(s.sheet.writeUrl) }, [s.sheet?.writeUrl])
   const connected = !!s.sheet?.writeUrl
 
@@ -365,7 +395,10 @@ function SaveBack({ s, update, push }: { s: TrackerState; update: (fn: (d: Track
           <pre className="bg-muted mt-2 max-h-56 overflow-auto rounded-lg p-3 text-[11px] leading-relaxed select-all">{scriptCode}</pre>
         </details>
       )}
-      {(open || !connected) && (
+      {!connected && !open && (
+        <Button variant="outline" className="self-start" onClick={() => setOpen(true)}>Set up saving (best done on a computer)</Button>
+      )}
+      {open && (
         <form className="flex flex-col gap-2 sm:flex-row" onSubmit={connect}>
           <Label htmlFor="script-url" className="sr-only">Apps Script web app URL</Label>
           <Input id="script-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" className="h-9" />
@@ -391,7 +424,7 @@ function DataCard({ s, save, replace, update }: { s: TrackerState; save: string;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = name; document.body.append(a); a.click(); a.remove(); toast.success("Backup downloaded")
   }
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader>
         <CardTitle>Your data</CardTitle>
         <CardDescription>{save === "account" ? "Saved to your account, so it's there on any device you sign in on." : "Saved automatically in this browser. Export a backup to move it to another device."}</CardDescription>
