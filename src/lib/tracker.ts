@@ -13,7 +13,8 @@ export type Checks = Record<string, Record<string, number[]>>
 export type WeeklyItem = { id: string; name: string; done: boolean }
 /** Weekly habits, as in the sheet's "Weekly habits" section: a short list per week of the month. */
 export type Weekly = Record<string, Record<string, WeeklyItem[]>>
-export type SheetLink = { id: string; url: string; auto: boolean; last?: string }
+/** month: the month the sheet shows ("YYYY-MM"). writeUrl: the sheet's Apps Script web app, for saving back. */
+export type SheetLink = { id: string; url: string; auto: boolean; last?: string; month?: string; writeUrl?: string; lastPush?: string }
 export type TrackerState = { habits: Habit[]; checks: Checks; weekly?: Weekly; sheet?: SheetLink; example?: boolean }
 
 const KEY = "habit-tracker-hub-v1"

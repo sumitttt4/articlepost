@@ -12,7 +12,8 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { ChatWindow } from "@/components/ui/chat-window"
 import { CATEGORIES, DOW, MONTHS, isValid, mkey, monthStats, suggestedHabits, today, uid, useTracker, type Habit, type TrackerState } from "@/lib/tracker"
-import { fetchSheet, mergeSheet, sheetError, sheetIdFrom } from "@/lib/sheets"
+import { fetchSheet, isScriptUrl, mergeSheet, monthSnapshot, scriptError, scriptInfo, scriptSave, sheetError, sheetIdFrom } from "@/lib/sheets"
+import scriptCode from "../apps-script/Code.gs?raw"
 import { makeCoach } from "@/lib/coach"
 import { Bar, Ring, weekInk, weekSoft, weekVar } from "@/components/tracker/bits"
 import { CategoryChart, DailyChart } from "@/components/tracker/charts"
@@ -200,28 +201,45 @@ export default function App() {
   )
 }
 
-/* ---------- Google Sheets sync ---------- */
+/* ---------- Google Sheets: sync from, and save back to ---------- */
 function SheetSync({ s, update, onSynced }: { s: TrackerState; update: (fn: (d: TrackerState) => void) => void; onSynced: (y: number, m: number) => void }) {
   const [link, setLink] = React.useState(s.sheet?.url ?? "")
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
   React.useEffect(() => { if (s.sheet?.url) setLink(s.sheet.url) }, [s.sheet?.url])
 
+  // Save back: what was last sent (or last read from the sheet), so only real changes are written.
+  const sent = React.useRef<string | null>(null)
+  const pushing = React.useRef(false)
+  const [push, setPush] = React.useState<{ state: "idle" | "saving" | "saved" | "error"; msg?: string }>({ state: "idle" })
+  const month = s.sheet?.month
+  const writeUrl = s.sheet?.writeUrl
+  const snapJson = month ? JSON.stringify(monthSnapshot(s, month)) : null
+
   const sync = React.useCallback(async (url: string, quiet = false) => {
     const id = sheetIdFrom(url.trim())
     if (!id) { setError("Paste the link to a Google Sheet. It starts with docs.google.com/spreadsheets."); return }
+    if (pushing.current) return
     setBusy(true); setError("")
     try {
       const data = await fetchSheet(id)
       let res = { added: 0, total: 0, ticks: 0, label: "" }
-      update((d) => { if (s.example) { d.habits = []; d.checks = {}; d.weekly = {} } res = mergeSheet(d, data); d.sheet = { id, url: url.trim(), auto: d.sheet?.auto ?? true, last: new Date().toISOString() } })
+      let after: TrackerState | null = null
+      update((d) => {
+        if (s.example) { d.habits = []; d.checks = {}; d.weekly = {} }
+        d.sheet = { ...d.sheet, id, url: url.trim(), auto: d.sheet?.auto ?? true, last: new Date().toISOString(), month: mkey(data.year, data.month) }
+        res = mergeSheet(d, data)
+        after = d
+      })
+      // What the sheet now holds is not a change to send back.
+      if (after) sent.current = JSON.stringify(monthSnapshot(after, mkey(data.year, data.month)))
       onSynced(data.year, data.month)
       if (!quiet) toast.success(res.total ? `Synced ${res.label}: ${res.total} habits, ${res.ticks} ticks` : `Synced ${res.label}. The sheet has no named habits yet`)
     } catch (e) { setError(sheetError(e)) }
     setBusy(false)
   }, [update, onSynced, s.example])
 
-  // Keep in sync: pull the sheet when the page opens, and every 2 minutes while it is open.
+  // Keep in sync: read the sheet when the page opens, and every 2 minutes while it is open.
   const auto = s.sheet?.auto && s.sheet.url
   React.useEffect(() => {
     if (!auto) return
@@ -231,31 +249,132 @@ function SheetSync({ s, update, onSynced }: { s: TrackerState; update: (fn: (d: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto])
 
+  // Save back: when the sheet's month changes here, send it to the sheet's script a moment later.
+  React.useEffect(() => {
+    if (!writeUrl || !month || !snapJson || s.example) return
+    if (sent.current === null) { sent.current = snapJson; return } // first look after opening: nothing changed yet
+    if (snapJson === sent.current) return
+    const t = window.setTimeout(async () => {
+      pushing.current = true; setPush({ state: "saving" })
+      try {
+        const r = await scriptSave(writeUrl, JSON.parse(snapJson))
+        if (!r.ok) throw new Error(r.error ?? "")
+        sent.current = snapJson
+        setPush({ state: "saved", msg: r.added ? `Added ${r.added} new ${r.added === 1 ? "habit" : "habits"} to the sheet` : undefined })
+        update((d) => { if (d.sheet) d.sheet.lastPush = new Date().toISOString() })
+      } catch (e) {
+        const m = e instanceof Error ? e.message : ""
+        if (m === "month-mismatch") sent.current = snapJson
+        setPush({ state: "error", msg: scriptError(e, month) })
+      }
+      pushing.current = false
+    }, 1200)
+    return () => window.clearTimeout(t)
+  }, [snapJson, writeUrl, month, s.example, update])
+
   return (
-    <Card>
+    <Card className="lg:col-span-2">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><Sheet className="size-4" />Sync from Google Sheets</CardTitle>
-        <CardDescription>Paste the link to your Habit Tracker sheet. Its habits, categories, goals and ticks for that month load here. The sheet must be shared as "Anyone with the link".</CardDescription>
+        <CardTitle className="flex items-center gap-2"><Sheet className="size-4" />Google Sheets</CardTitle>
+        <CardDescription>Load your Habit Tracker sheet here, and save your ticks back to it.</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); void sync(link) }}>
-          <Label htmlFor="sheet-link" className="sr-only">Google Sheet link</Label>
-          <Input id="sheet-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" className="h-9" />
-          <Button type="submit" disabled={busy || !link.trim()} className="h-9"><RefreshCw className={busy ? "animate-spin" : ""} />{busy ? "Syncing…" : s.sheet ? "Sync now" : "Sync"}</Button>
-        </form>
-        {error && <p className="text-destructive text-sm" role="alert">{error}</p>}
-        {s.sheet && (
-          <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span>{s.sheet.last ? `Last synced ${new Date(s.sheet.last).toLocaleString()}` : "Not synced yet"}</span>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" className="accent-(--primary) size-4" checked={!!s.sheet.auto} onChange={(e) => update((d) => { if (d.sheet) d.sheet.auto = e.target.checked })} />
-              Keep in sync while this page is open
-            </label>
+      <CardContent className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="flex flex-col gap-3">
+          <div>
+            <h3 className="text-sm font-semibold">1. Sync from the sheet</h3>
+            <p className="text-muted-foreground mt-1 text-sm">Paste your sheet's link. Its habits, categories, goals and ticks for the sheet's month load here. Share the sheet as "Anyone with the link".</p>
           </div>
-        )}
-        <p className="text-muted-foreground text-xs">Sync reads from the sheet. Ticks you make here stay on this site and aren't written back to the sheet.</p>
+          <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); void sync(link) }}>
+            <Label htmlFor="sheet-link" className="sr-only">Google Sheet link</Label>
+            <Input id="sheet-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" className="h-9" />
+            <Button type="submit" disabled={busy || !link.trim()} className="h-9"><RefreshCw className={busy ? "animate-spin" : ""} />{busy ? "Syncing…" : s.sheet ? "Sync now" : "Sync"}</Button>
+          </form>
+          {error && <p className="text-destructive text-sm" role="alert">{error}</p>}
+          {s.sheet && (
+            <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span>{s.sheet.last ? `Last synced ${new Date(s.sheet.last).toLocaleString()}` : "Not synced yet"}{month ? `. The sheet shows ${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}.` : ""}</span>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" className="accent-(--primary) size-4" checked={!!s.sheet.auto} onChange={(e) => update((d) => { if (d.sheet) d.sheet.auto = e.target.checked })} />
+                Keep in sync while this page is open
+              </label>
+            </div>
+          )}
+        </div>
+        <SaveBack s={s} update={update} push={push} />
       </CardContent>
     </Card>
+  )
+}
+
+function SaveBack({ s, update, push }: { s: TrackerState; update: (fn: (d: TrackerState) => void) => void; push: { state: string; msg?: string } }) {
+  const [url, setUrl] = React.useState(s.sheet?.writeUrl ?? "")
+  const [checking, setChecking] = React.useState(false)
+  const [err, setErr] = React.useState("")
+  const [open, setOpen] = React.useState(!s.sheet?.writeUrl)
+  React.useEffect(() => { if (s.sheet?.writeUrl) setUrl(s.sheet.writeUrl) }, [s.sheet?.writeUrl])
+  const connected = !!s.sheet?.writeUrl
+
+  async function connect(e: React.FormEvent) {
+    e.preventDefault(); setErr("")
+    if (!s.sheet) { setErr("Sync your sheet first (step 1), then connect saving."); return }
+    if (!isScriptUrl(url)) { setErr("Paste the Web app URL from Apps Script. It starts with script.google.com/macros/s/ and ends in /exec."); return }
+    setChecking(true)
+    try {
+      const r = await scriptInfo(url)
+      if (!r.ok) throw new Error(r.error ?? "")
+      update((d) => { if (d.sheet) d.sheet.writeUrl = url.trim() })
+      toast.success(`Connected. Ticks for ${r.month ? `${MONTHS[Number(r.month.slice(5)) - 1]} ${r.month.slice(0, 4)}` : "the sheet's month"} now save to the sheet`)
+      setOpen(false)
+    } catch (e2) { setErr(scriptError(e2)) }
+    setChecking(false)
+  }
+  async function copyScript() {
+    try { await navigator.clipboard.writeText(scriptCode); toast.success("Script copied") } catch { setOpen(true); toast("Select the script below and copy it") }
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <h3 className="text-sm font-semibold">2. Save back to the sheet</h3>
+        <p className="text-muted-foreground mt-1 text-sm">
+          {connected ? "Connected. When you tick or untick a habit for the sheet's month, the sheet updates a second later. New habits go into the sheet's first empty row." : "Add a small script to your sheet once, and ticks you make here are written into it."}
+        </p>
+      </div>
+      {connected && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs" role="status">
+          <span className={push.state === "error" ? "text-destructive" : "text-muted-foreground"}>
+            {push.state === "saving" ? "Saving to the sheet…" : push.state === "error" ? push.msg : push.state === "saved" ? (push.msg ?? "Saved to the sheet") : s.sheet?.lastPush ? `Last saved to the sheet ${new Date(s.sheet.lastPush).toLocaleString()}` : "Nothing to save yet"}
+          </span>
+          <span className="flex gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>{open ? "Hide setup" : "Setup"}</Button>
+            <Button size="sm" variant="ghost" onClick={() => update((d) => { if (d.sheet) delete d.sheet.writeUrl })}>Disconnect</Button>
+          </span>
+        </div>
+      )}
+      {open && (
+        <ol className="text-muted-foreground flex list-decimal flex-col gap-1.5 pl-5 text-sm">
+          <li>Open your sheet and choose <b className="text-foreground font-medium">Extensions → Apps Script</b>.</li>
+          <li>Delete what's there and paste the script. <Button size="xs" variant="outline" className="ml-1" onClick={copyScript}>Copy script</Button></li>
+          <li>Choose <b className="text-foreground font-medium">Deploy → New deployment → Web app</b>. Set <i>Execute as</i> to Me and <i>Who has access</i> to Anyone, then Deploy and allow access.</li>
+          <li>Copy the <b className="text-foreground font-medium">Web app URL</b> and paste it below.</li>
+        </ol>
+      )}
+      {open && (
+        <details className="text-xs">
+          <summary className="text-muted-foreground cursor-pointer">Show the script</summary>
+          <pre className="bg-muted mt-2 max-h-56 overflow-auto rounded-lg p-3 text-[11px] leading-relaxed select-all">{scriptCode}</pre>
+        </details>
+      )}
+      {(open || !connected) && (
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={connect}>
+          <Label htmlFor="script-url" className="sr-only">Apps Script web app URL</Label>
+          <Input id="script-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" className="h-9" />
+          <Button type="submit" disabled={checking || !url.trim()} className="h-9">{checking ? "Checking…" : connected ? "Update" : "Connect"}</Button>
+        </form>
+      )}
+      {err && <p className="text-destructive text-sm" role="alert">{err}</p>}
+      <p className="text-muted-foreground text-xs">Anyone who has the Web app URL can change the sheet's ticks, so keep it to yourself.</p>
+    </div>
   )
 }
 
@@ -272,7 +391,7 @@ function DataCard({ s, save, replace, update }: { s: TrackerState; save: string;
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = name; document.body.append(a); a.click(); a.remove(); toast.success("Backup downloaded")
   }
   return (
-    <Card>
+    <Card className="lg:col-span-2">
       <CardHeader>
         <CardTitle>Your data</CardTitle>
         <CardDescription>{save === "account" ? "Saved to your account, so it's there on any device you sign in on." : "Saved automatically in this browser. Export a backup to move it to another device."}</CardDescription>

@@ -112,6 +112,7 @@ export async function fetchSheet(id: string): Promise<SheetData> {
 export function mergeSheet(s: TrackerState, d: SheetData) {
   const k = mkey(d.year, d.month)
   s.checks[k] ??= {}
+  if (s.sheet) s.sheet.month = k
   let added = 0
   for (const h of d.habits) {
     let mine = s.habits.find((x) => x.name.trim().toLowerCase() === h.name.trim().toLowerCase())
@@ -129,3 +130,35 @@ export function sheetError(e: unknown) {
   if (m === "private") return "That sheet is private. In Google Sheets, choose Share, then General access: Anyone with the link."
   return "The site couldn't reach Google Sheets from here. Open the site from its own address and try again."
 }
+
+/* ---------- Saving back to the sheet, through the Apps Script web app pasted into it ---------- */
+export const isScriptUrl = (u: string) => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec\/?$/.test(u.trim())
+
+export type MonthSnapshot = { month: string; habits: { name: string; cat: string; goal: number; days: number[] }[] }
+export function monthSnapshot(s: TrackerState, month: string): MonthSnapshot {
+  return { month, habits: s.habits.map((h) => ({ name: h.name, cat: h.cat, goal: h.goal, days: s.checks[month]?.[h.id] ?? [] })) }
+}
+
+async function callScript(url: string, body: unknown) {
+  let res: Response
+  // Plain text body: a "simple" request, so the browser sends it without a preflight Apps Script can't answer.
+  try { res = await fetch(url.trim(), { method: "POST", body: JSON.stringify(body), redirect: "follow", credentials: "omit" }) }
+  catch { throw new Error("blocked") }
+  const text = await res.text()
+  let j: { ok: boolean; error?: string; month?: string; written?: number; added?: number; habits?: string[]; skipped?: string[] }
+  try { j = JSON.parse(text) } catch { throw new Error(/sign in|accounts\.google/i.test(text) ? "script-access" : "script-bad") }
+  return j
+}
+export const scriptInfo = (url: string) => callScript(url, { action: "info" })
+export const scriptSave = (url: string, snap: MonthSnapshot) => callScript(url, { action: "saveMonth", ...snap })
+
+export function scriptError(e: unknown, month?: string) {
+  const m = e instanceof Error ? e.message : typeof e === "string" ? e : ""
+  if (m === "month-mismatch") return `The sheet is showing ${month ? labelOf(month) : "another month"}. Only that month is saved back. Change the month in the sheet to save other months.`
+  if (m === "no-grid") return "The script couldn't find the daily habits grid on the sheet's first tab."
+  if (m === "script-access") return "Google asked for a sign-in. Redeploy the script with Who has access: Anyone."
+  if (m === "script-bad") return "That link didn't answer like the Habit Tracker script. Check you copied the Web app URL that ends in /exec."
+  if (m === "blocked") return "The site couldn't reach Google from here. Open the site from its own address and try again."
+  return "Saving to the sheet failed. Try again in a moment."
+}
+function labelOf(month: string) { const [y, mo] = month.split("-").map(Number); return `${MONTHS[mo - 1]} ${y}` }
