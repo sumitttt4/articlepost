@@ -1,31 +1,29 @@
-# Dependencies
-node_modules/
-vendor/
 
-# Build output
-dist/
-build/
-*.log
-
-# Environment
-.env
-.env.local
-.env.*.local
-
-# OS / editor
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-
-# Next.js / WXT
-.next/
-.wxt/
-.output/
-*.tsbuildinfo
-.env*
 !.env.example
-
 # Browser tests
-test-results/
+# Build output
+# Dependencies
+# Environment
+# Next.js / WXT
+# OS / editor
+*.log
+*.tsbuildinfo
+.DS_Store
+.env
+.env*
+.env.*.local
+.env.local
+.idea/
+.next/
+.output/
+.vscode/
+.wxt/
+Thumbs.db
+build/
+dist
+dist/
+node_modules
+node_modules/
 playwright-report/
+test-results/
+vendor/

@@ -1,0 +1,88 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/figtree";
+@import "./glaze.css";
+@import "./materials.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+/* Habit Tracker: keep Glaze's colours and finishes, use Figtree as the typeface. */
+@theme inline {
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-heading: "Figtree Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+html { -webkit-font-smoothing: antialiased; }
+body { min-height: 100dvh; }
+
+/* Week colours, taken from the Google Sheet tracker: lavender, aqua, pink, blue, then sand. */
+:root {
+  --wk1: #8b7cf6; --wk1-soft: #efecff; --wk1-ink: #5b4bd1;
+  --wk2: #2bb3bf; --wk2-soft: #e3f7f8; --wk2-ink: #137a83;
+  --wk3: #e0559c; --wk3-soft: #fde9f3; --wk3-ink: #b0336f;
+  --wk4: #4a83e8; --wk4-soft: #e6effd; --wk4-ink: #2a5fbf;
+  --wk5: #d39a2c; --wk5-soft: #fbf2df; --wk5-ink: #8a5f0c;
+}
+.dark {
+  --wk1: #a497ff; --wk1-soft: #1b1830; --wk1-ink: #c3baff;
+  --wk2: #4fc9d3; --wk2-soft: #0e2427; --wk2-ink: #8fe1e8;
+  --wk3: #ef7cb6; --wk3-soft: #2a1320; --wk3-ink: #f6a9cf;
+  --wk4: #6f9cff; --wk4-soft: #111c33; --wk4-ink: #a8c3ff;
+  --wk5: #e6b45a; --wk5-soft: #261d0c; --wk5-ink: #f0cd8a;
+}
